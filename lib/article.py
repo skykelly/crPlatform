@@ -30,6 +30,75 @@ LIFE_STAGES = ["청년 1인", "신혼·무자녀 부부", "자녀양육 가구",
 SIZE_BANDS = ["소형 (60㎡ 이하)", "중형 (60~100㎡)", "대형 (100㎡ 초과)"]
 DIRCLS = {"증가": "up", "감소": "down", "정체": "flat", "강화": "up", "약화": "down", "중립": "flat"}
 
+FIRST_ROUND_DATE = "2026-10-12"
+STRONG_KINDS = ("상충", "단정반증", "누락정정", "판정", "전망 교체")
+
+
+def _latest_survey_date():
+    ds = sorted(p.stem for p in (LIB.parent / "changelog").glob("*.json"))
+    return ds[-1] if ds else ""
+
+
+def update_box(folder, recs, cfg, top_html):
+    """한 줄 답 아래 상자: 회차 이후 쌓인 기록을 기록에서 자동 집계. 판정·본문 문장은 건드리지 않는다."""
+    base, cur = FIRST_ROUND_DATE, cfg["DATE"]
+    adds = []
+    pf = folder / "patches.jsonl"
+    if pf.exists():
+        for l in pf.read_text(encoding="utf-8").splitlines():
+            if l.strip():
+                p = json.loads(l)
+                if p["op"] == "add":
+                    adds.append((p["on"], p["record"]))
+    revs = [(rv["on"], r, rv) for r in recs for rv in r.get("revisions", [])]
+    cited = set(re.findall(r'href="#([A-Z]\d+-[A-Z]-\d{3})"', top_html))
+
+    def tally(since):
+        a = [r for on, r in adds if on > since]
+        c = {}
+        for on, r, rv in revs:
+            if on > since:
+                c.setdefault(r["id"], []).append(rv["kind"])
+        return a, c
+
+    def kinds(c):
+        k = {}
+        for ks in c.values():
+            for x in set(ks):
+                k[x] = k.get(x, 0) + 1
+        return k
+
+    a1, c1 = tally(base)
+    a2, c2 = tally(cur)
+    t1 = {t: sum(1 for r in a1 if r["type"] == t) for t in ("지표", "사건", "해석", "전망")}
+    k1 = kinds(c1)
+    fix1 = sum(k1.get(k, 0) for k in STRONG_KINDS)
+    last_on = max([on for on, _ in adds] + [on for on, _, _ in revs] + [cur])
+    conflicts = []
+    for on, r, rv in sorted(revs, key=lambda x: x[0], reverse=True):
+        if on > cur and r["id"] in cited:
+            conflicts.append((on, r, rv))
+    srv = _latest_survey_date()
+
+    def li_new(r):
+        return f'<li><code>{E(r["id"])}</code> <span class="muted">{E(r["type"])}</span> {E(r["statement"][:90])}{"…" if len(r["statement"]) > 90 else ""}</li>'
+
+    parts = [f'<h2>회차 이후 쌓인 기록 <small>기록에서 자동 집계 · 위 문장은 {E(cur)} 회차 기준</small></h2>',
+             f'<p class="ub-main"><b>{E(base)}</b>(1회차) 이후 새 기록 <b>{len(a1)}건</b>'
+             f'(지표 {t1["지표"]} · 사건 {t1["사건"]} · 해석 {t1["해석"]} · 전망 {t1["전망"]}), 고친 기록 <b>{len(c1)}건</b>'
+             f'{f"(판정·정정·상충 {fix1}건 포함)" if fix1 else ""}.</p>',
+             f'<p class="ub-sub">{E(cur)} 회차 이후: 새 기록 <b>{len(a2)}건</b> · 고친 기록 <b>{len(c2)}건</b> · 기록 마지막 갱신 {E(last_on)}'
+             f'{f" · 마지막 조사 {E(srv)}" if srv else ""}</p>']
+    if conflicts:
+        rows = "".join(f'<li><code>{E(r["id"])}</code> <span class="wk">{E(rv["kind"])}</span> <span class="muted">{E(on)}</span> {E(rv["why"])}</li>' for on, r, rv in conflicts[:8])
+        more = f'<li class="muted">외 {len(conflicts) - 8}건</li>' if len(conflicts) > 8 else ""
+        parts.append(f'<h3 class="subhead">윗부분 문장이 근거로 쓴 기록 중 회차 이후 바뀐 것 {len(conflicts)}건</h3><p class="lead muted">윗부분 문장과 어긋날 수 있다. 다음 딥리서치 회차에서 문장과 판정을 다시 쓴다.</p><ul class="ub-list">{rows}{more}</ul>')
+    else:
+        parts.append('<p class="ub-ok">윗부분 문장이 근거로 쓴 기록 중 회차 이후 바뀐 것: 없음</p>')
+    if a2:
+        parts.append(f'<h3 class="subhead">{E(cur)} 회차 이후 새 기록</h3><ul class="ub-list">{"".join(li_new(r) for r in a2[:6])}{f"<li class=muted>외 {len(a2) - 6}건</li>" if len(a2) > 6 else ""}</ul>')
+    return f'<section class="update-box">{"".join(parts)}</section>'
+
 
 def render(cfg, folder):
     folder = Path(folder)
@@ -181,7 +250,8 @@ def render(cfg, folder):
     wrows = "".join(f"""<tr><td><code>{E(r['id'])}</code></td><td><span class="wk">{E(k)}</span></td><td>{E(r['statement'])}</td><td class="muted">{E('; '.join(r.get('check_flags', [])))}</td></tr>""" for r, k in warns) \
         or '<tr><td colspan="4" class="muted">해당 기록 없음</td></tr>'
     counts = {t: sum(1 for r in recs if r["type"] == t) for t in ("지표", "사건", "해석", "전망")}
-    upd = f'<span>갱신 {E(cfg["UPDATED"])} · <a href="../../changes.html#{E(q)}">변경 이력</a></span>' if cfg.get("UPDATED") else f'<span><a href="../../changes.html#{E(q)}">변경 이력</a></span>'
+    upd_d = cfg.get("UPDATED") or max([rv["on"] for r in recs for rv in r.get("revisions", [])] + [cfg["DATE"]])
+    upd = f'<span>갱신 {E(upd_d)} · <a href="../../changes.html#{E(q)}">변경 이력</a></span>' 
 
     page = f"""<title>{E(q)} {E(cfg['TITLE'])} R{n}</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -195,6 +265,7 @@ def render(cfg, folder):
   </header>
   <section class="answer-box"><h2>한 줄 답</h2>
     <p class="answer narrow">{E(cfg['ONE_LINE'])} {tags(cfg['ONE_LINE_BASIS'])}</p><dl class="arows">{answer_rows}</dl></section>
+  <!--UPDBOX-->
   <section><h2>해석</h2><div class="narrative">{narrative_html}</div>
     <div class="tablewrap"><table><thead><tr><th>방향</th><th>대상</th><th>해석</th><th>근거</th><th>기록</th></tr></thead><tbody>{irows}</tbody></table></div>
     <h3 class="subhead">라이프스테이지별로 보면</h3>
@@ -220,6 +291,8 @@ def render(cfg, folder):
   </footer>
 </main>
 """
+    top = page[page.index("<h2>한 줄 답"):page.index("<h2>주요 사건")]
+    page = page.replace("<!--UPDBOX-->", update_box(folder, recs, cfg, top), 1)
     out = folder / f"article_r{n}.html"
     out.write_text(page, encoding="utf-8")
     (folder / f"signal_r{n}.json").write_text(json.dumps(signal, ensure_ascii=False, indent=1), encoding="utf-8")

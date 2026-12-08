@@ -223,3 +223,14 @@ table.crit .pips { white-space: nowrap; }
 /* 판정표 '값' 칸: 최근 5개 시점을 줄바꿈으로 */
 td.vals { white-space: nowrap; font-variant-numeric: tabular-nums; line-height: 1.55; }
 td.vals .vcap { display: block; margin-bottom: 2px; color: var(--muted); font: 400 11px var(--body); white-space: normal; }
+
+/* 회차 이후 쌓인 기록 상자 */
+.update-box { display: grid; gap: 10px; padding: 16px 18px; border: 1px solid var(--rule); border-left: 3px solid var(--signal); background: var(--panel); border-radius: 2px; }
+.update-box h2 { font-size: 17px; }
+.update-box p { margin: 0; }
+.ub-main b, .ub-sub b { font-variant-numeric: tabular-nums; }
+.ub-sub { font-size: 13px; color: var(--muted); }
+.ub-ok { font-size: 13px; color: var(--muted); }
+.ub-list { margin: 0; padding-left: 18px; display: grid; gap: 6px; font-size: 14px; }
+.ub-list code { font-size: 12px; }
+.muted { color: var(--muted); }
