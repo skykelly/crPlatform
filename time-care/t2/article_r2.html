@@ -222,6 +222,11 @@ table.crit .pips { white-space: nowrap; }
 .mapgrid.two .rung { grid-template-columns: 150px 200px 150px 1fr; }
 @media (max-width: 760px) { .mapgrid.two .rung { grid-template-columns: 1fr 1fr; } }
 .own.neutral { color: var(--ink); background: var(--panel); }
+
+/* 판정표 '값' 칸: 최근 5개 시점을 줄바꿈으로 */
+td.vals { white-space: nowrap; font-variant-numeric: tabular-nums; line-height: 1.55; }
+td.vals .vcap { display: block; margin-bottom: 2px; color: var(--muted); font: 400 11px var(--body); white-space: normal; }
+@media (max-width: 760px) { td.vals { white-space: normal; } }
 </style>
 <main>
   <header class="narrow">

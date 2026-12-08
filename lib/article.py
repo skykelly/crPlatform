@@ -10,9 +10,9 @@ cfg 키
   SIZE_LENS=[(평형대, 문장, [근거])]  # SIZE_BANDS 순서, 3개 모두. 근거 없으면 빈 목록
   EVENTS_LEAD, FORECAST_TITLE, FORECAST_LEAD
   JUDGE: {"scale": "dir"|"owner"|"rank"|"adoption", "title": 소제목, "lead": 설명, "rows": [...], "chip": 포털 칩, "gauge": 게이지 설명}
-    dir      rows: {"item","value","direction","speed","prov","basis","note"}
+    dir      rows: {"item","value","direction","prov","basis","note", "series"(선택: [(라벨, 기록ID[, 키[, 단위]])], lib/series.py), "tail"(선택: 시계열 뒤에 덧붙일 줄), "unit_note"(선택)}
     owner    rows: {"target","owner","second","prov","note","basis"}     # owner/second ∈ 가족|공공|시장|기술|경합
-    rank     rows: {"rank","factor","size","trend","spaces","prov","basis"} # trend 예: "증가·가속"
+    rank     rows: {"rank","factor","size","trend","spaces","prov","basis"} # trend 예: "증가"
     adoption rows: {"item","level","value","prov","basis","note"}          # level ∈ ADOPTION
     JUDGE["extra_html"](선택): 판정 표 아래 덧붙일 HTML(예: H2의 '변하는 공간과 기능' 표)
   METRICS_LEAD
@@ -23,6 +23,7 @@ from pathlib import Path
 LIB = Path(__file__).resolve().parent
 sys.path.insert(0, str(LIB))
 import judge as J
+import series as SER
 
 E = html.escape
 LIFE_STAGES = ["청년 1인", "신혼·무자녀 부부", "자녀양육 가구", "중장년", "고령 가구"]
@@ -106,16 +107,25 @@ def render(cfg, folder):
     scale, rows = jd["scale"], jd["rows"]
     if scale == "dir":
         for x in rows:
-            assert x["direction"] in J.DIRECTIONS and x["speed"] in J.SPEEDS, x
-        jhead = ["항목", "현재값", "방향", "속도", "메모", "근거"]
-        jrows = "".join(f"""<tr><td class="tgt">{E(x['item'])}</td><td>{E(x['value'])}</td>
-  <td><span class="dir {DIRCLS[x['direction']]}">{E(x['direction'])}</span></td><td><span class="own neutral">{E(x['speed'])}</span>{prov(x.get('prov'))}</td>
+            assert x["direction"] in J.DIRECTIONS, x
+        jhead = ["항목", "값", "방향", "메모", "근거"]
+
+        def val_cell(x):
+            """series가 있으면 최근 5개 값을 줄바꿈으로, 없으면 value(줄바꿈 \\n 허용)."""
+            if x.get("series"):
+                ls = [f"{y}: {t}" for y, t in SER.lines(x["series"])] + list(x.get("tail", []))
+            else:
+                ls = str(x.get("value", "")).split("\n")
+            cap = f'<small class="vcap">{E(x["unit_note"])}</small>' if x.get("unit_note") else ""
+            return '<td class="vals">' + cap + "<br>".join(E(l) for l in ls) + "</td>"
+        jrows = "".join(f"""<tr><td class="tgt">{E(x['item'])}</td>{val_cell(x)}
+  <td><span class="dir {DIRCLS[x['direction']]}">{E(x['direction'])}</span>{prov(x.get('prov'))}</td>
   <td>{E(x.get('note', ''))}</td><td>{tags(x['basis'])}</td></tr>""" for x in rows)
         panel = J.criteria_panel([J.dir_block()], rules=J.DIR_RULES)
-        n_acc = sum(1 for x in rows if x["speed"] == "가속")
-        signal = {"kind": "dir", "items": [[x["item"], x["direction"], x["speed"], bool(x.get("prov"))] for x in rows],
-                  "on": sum(1 for x in rows if x["direction"] != "정체" and x["speed"] != "둔화"), "of": len(rows),
-                  "text": f"가속 {n_acc} · 유지 {sum(1 for x in rows if x['speed'] == '유지')} · 둔화 {sum(1 for x in rows if x['speed'] == '둔화')}"}
+        cnt = {d: sum(1 for x in rows if x["direction"] == d) for d in J.DIRECTIONS}
+        signal = {"kind": "dir", "items": [[x["item"], x["direction"], bool(x.get("prov"))] for x in rows],
+                  "on": sum(1 for x in rows if x["direction"] != "정체"), "of": len(rows),
+                  "text": " · ".join(f"{d} {n}" for d, n in cnt.items())}
     elif scale == "owner":
         for x in rows:
             assert x["owner"] in J.OWNER_CLS, x
@@ -130,11 +140,11 @@ def render(cfg, folder):
                   "text": " · ".join(f"{k} 주도 {v}" for k, v in cnt.items())}
     elif scale == "rank":
         rows = sorted(rows, key=lambda x: x["rank"])
-        jhead = ["순위", "요인", "규모", "방향·속도", "바꾸는 공간·기능", "근거"]
+        jhead = ["순위", "요인", "규모", "방향", "바꾸는 공간·기능", "근거"]
         jrows = "".join(f"""<tr><td class="num">{x['rank']}</td><td class="tgt">{E(x['factor'])}{prov(x.get('prov'))}</td><td>{E(x['size'])}</td>
   <td><span class="own neutral">{E(x['trend'])}</span></td><td>{E(x['spaces'])}</td><td>{tags(x['basis'])}</td></tr>""" for x in rows)
         panel = J.criteria_panel([J.rank_block()], rules=J.RANK_RULES)
-        signal = {"kind": "text", "on": sum(1 for x in rows if "가속" in x["trend"] or "증가" in x["trend"]), "of": len(rows),
+        signal = {"kind": "text", "on": sum(1 for x in rows if "증가" in x["trend"]), "of": len(rows),
                   "text": " · ".join(f"{x['rank']}위 {x['factor']}" for x in rows[:3])}
     elif scale == "adoption":
         for x in rows:

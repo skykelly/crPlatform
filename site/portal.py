@@ -80,12 +80,12 @@ def tile(c, it):
     elif sg.get("kind") == "text":
         gauge = f'<div class="gauge"><span class="gtext">{E(sg["text"])}</span></div>'
     elif sg.get("kind") == "dir" and sg.get("items"):
-        # 방향×속도 판정: items = [[항목, 방향(증가|정체|감소), 속도(가속|유지|둔화), 잠정 여부]]
+        # 방향 판정: items = [[항목, 방향(증가|정체|감소), 잠정 여부]] (옛 형식 [항목, 방향, 속도, 잠정]도 읽는다)
         gauge = f'<div class="gauge"><span class="gtext">{E(sg.get("text", ""))}</span></div>'
         _ar = {"증가": "↑", "정체": "→", "감소": "↓"}
         items_html = '<ul class="titems dir">' + "".join(
-            f'<li><span class="darr d-{ {"증가": "up", "정체": "flat", "감소": "down"}.get(d, "flat") }{" prov" if pv else ""}">{_ar.get(d, "·")}</span><span>{E(nm)}</span><em>{E(d)}·{E(sp)}{"(잠정)" if pv else ""}</em></li>'
-            for nm, d, sp, pv in sg["items"]) + "</ul>"
+            f'<li><span class="darr d-{ {"증가": "up", "정체": "flat", "감소": "down"}.get(d, "flat") }{" prov" if pv else ""}">{_ar.get(d, "·")}</span><span>{E(nm)}</span><em>{E(d)}{"(잠정)" if pv else ""}</em></li>'
+            for nm, d, pv in ((x[0], x[1], x[-1]) for x in sg["items"])) + "</ul>"
     older = "".join(f' <a href="{E(b["path"])}">R{b["n"]}</a>' for b in it["arts"][:-1])
     return f"""<li class="tile" data-search="{E(search)}" data-q="{E(q['no'])}">
   <a class="tlink" href="{E(a['path'])}" data-preview>
@@ -155,7 +155,7 @@ for c, items in sections:
         elif sg.get("kind") == "text":
             items_txt = sg.get("text", "")
         elif sg.get("kind") == "dir":
-            items_txt = ", ".join(f"{nm} {d}·{sp}{'(잠정)' if pv else ''}" for nm, d, sp, pv in sg.get("items", []))
+            items_txt = ", ".join(f"{x[0]} {x[1]}{'(잠정)' if x[-1] else ''}" for x in sg.get("items", []))
         _chat_q.append({"no": it["q"]["no"], "cat": c.get("short", c["name"]), "title": a["title"], "question": a["question"],
                         "answer": a["answer"], "chip": sg.get("chip", ""), "score": score_of(sg), "items": items_txt,
                         "round": a["n"], "date": a["date"], "path": a["path"]})
@@ -210,7 +210,7 @@ portal = f"""<!doctype html>
   </section>
 
   <section class="boardwrap" aria-labelledby="h-board">
-    <div class="sechead row"><div><h2 id="h-board">신호 보드</h2><p>질문마다 이번 회차의 판정입니다. 방향×속도로 판정하는 질문은 빠르게 변하는 항목 수를, 채택 단계로 판정하는 질문은 단계 점수(1단계 0점, 4단계 100점의 평균)를 보여 줍니다. 카드를 가리키면 한 줄 답과 항목별 판정을 볼 수 있습니다.</p></div>
+    <div class="sechead row"><div><h2 id="h-board">신호 보드</h2><p>질문마다 이번 회차의 판정입니다. 방향으로 판정하는 질문은 증가·정체·감소 항목 수를, 채택 단계로 판정하는 질문은 단계 점수(1단계 0점, 4단계 100점의 평균)를 보여 줍니다. 카드를 가리키면 한 줄 답과 항목별 판정을 볼 수 있습니다.</p></div>
       <label class="search"><span class="vh">질문 검색</span><input id="q-search" type="search" placeholder="검색  /" autocomplete="off"><output id="q-count" aria-live="polite"></output></label></div>
     <div class="tabs" role="tablist" aria-label="카테고리">{tabs_html}<span class="tab-ink" aria-hidden="true"></span></div>
     <div class="board" id="board" data-view="all">{cols_html}</div>
