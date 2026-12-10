@@ -1,6 +1,6 @@
 {
- "run_at": "2026-11-10",
- "changed_observations": 14,
+ "run_at": "2026-12-10",
+ "changed_observations": 4,
  "tables": {
   "DT_1LC0030": {
    "rows": 750
@@ -36,7 +36,7 @@
    "rows": 228
   },
   "DT_MLTM_6909": {
-   "rows": 16
+   "rows": 20
   },
   "DT_35006_N004": {
    "rows": 165
