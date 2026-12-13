@@ -24,6 +24,8 @@
 .msg.a h2:first-child { border-top: 0; padding-top: 0; margin-top: 0; }
 .chat-gate { display: grid; gap: 10px; }
 .chat-gate a, .chat-gate button { justify-self: start; font: 600 13px var(--body); color: var(--text-on-primary); background: var(--color-primary-600); border: 0; border-radius: 6px; padding: 7px 12px; text-decoration: none; cursor: pointer; }
+.chat-copy { width: 100%; min-height: 160px; font: 400 12px/1.5 var(--mono); border: 1px solid var(--rule); border-radius: 6px; padding: 8px; background: var(--bg-base); color: var(--ink); }
+@media (max-width: 420px) { .chat-h { gap: 5px; padding: 9px 10px; } .chat-h button { padding: 3px 6px; } .chat-h .ai-ico { display: none; } }
 .chat-sugg button:hover { border-color: var(--signal); color: var(--signal-ink); }
 .msg { max-width: 100%; font-size: 14px; line-height: 1.65; word-break: keep-all; overflow-wrap: break-word; }
 .msg.u { justify-self: end; background: var(--signal-soft); padding: 8px 11px; border-radius: 10px 10px 2px 10px; max-width: 88%; white-space: pre-wrap; }
@@ -46,7 +48,7 @@
 </style>
 <button class="chat-fab" id="chat-fab" type="button" aria-controls="chat" aria-expanded="false"><img class="ai-ico" src="%%ICON%%" alt="" width="24" height="24">AI Chat</button>
 <section class="chat" id="chat" hidden aria-label="AI Chat">
-  <div class="chat-h"><img class="ai-ico" src="%%ICON%%" alt="" width="22" height="22"><b>AI Chat</b><button type="button" id="chat-hist" hidden>이전 대화</button><button type="button" id="chat-new">새 대화</button><button type="button" id="chat-close" aria-label="닫기">닫기</button></div>
+  <div class="chat-h"><img class="ai-ico" src="%%ICON%%" alt="" width="22" height="22"><b>AI Chat</b><button type="button" id="chat-hist" hidden>이전 대화</button><button type="button" id="chat-export">내보내기</button><button type="button" id="chat-new">새 대화</button><button type="button" id="chat-close" aria-label="닫기">닫기</button></div>
   <div class="chat-log" id="chat-log" aria-live="polite"></div>
   <form class="chat-f" id="chat-form"><textarea id="chat-in" rows="1" placeholder="Life Signals 내용에 대해 질문하세요" aria-label="질문 입력"></textarea><button type="submit" id="chat-send">보내기</button></form>
 </section>
@@ -198,29 +200,60 @@
       "[카테고리] " + DATA.categories.join(" / ") + "\n\n[질문 현재 상태]\n" + qs + "\n\n[최근 주요 사건]\n" + ev + "\n\n[90일 안에 판정할 전망]\n" + fc + pageNote();
   }
 
-  var CHAT = { sample: null, tools: false, turns: [], busy: false, ctl: null, sid: null, col: null };
-  // 이전 대화: db의 data/users/<id>/chats (본인 계정에만 보인다)
+  var CHAT = { sample: null, tools: false, turns: [], busy: false, ctl: null, sid: null, col: null, store: null };
+  // 이전 대화 저장소 두 가지.
+  // db: data/users/<id>/chats (본인 계정 전용, 어느 기기에서나 보인다)
+  // local: 이 브라우저에만 저장 (db에 쓸 수 없는 외부 방문자용 보조 저장. 다른 기기·시크릿 창에서는 보이지 않는다)
+  var LKEY = "ls-chat-history", LMAX = 20;
+  var LOCAL = {
+    kind: "local",
+    all: function () { try { var v = JSON.parse(localStorage.getItem(LKEY) || "[]"); return Array.isArray(v) ? v : []; } catch (e) { return []; } },
+    put: function (list) { try { localStorage.setItem(LKEY, JSON.stringify(list)); return true; } catch (e) { return false; } },
+    ok: function () { try { var k = LKEY + "-t"; localStorage.setItem(k, "1"); localStorage.removeItem(k); return true; } catch (e) { return false; } },
+    list: function () { return Promise.resolve(this.all().sort(function (x, y) { return (y.updated || 0) - (x.updated || 0); }).slice(0, LMAX)); },
+    set: function (id, v) { var l = this.all().filter(function (x) { return x.id !== id; }); v.id = id; l.unshift(v); l.sort(function (x, y) { return (y.updated || 0) - (x.updated || 0); }); return this.put(l.slice(0, LMAX)) ? Promise.resolve() : Promise.reject(new Error("local")); },
+    del: function (id) { this.put(this.all().filter(function (x) { return x.id !== id; })); return Promise.resolve(); }
+  };
+  function dbStore(col) {
+    return {
+      kind: "db",
+      list: function () { return col.orderBy("updated", "desc").limit(LMAX).get().then(function (snap) { return snap.docs.map(function (d) { var v = d.data() || {}; v.id = d.id; return v; }); }); },
+      set: function (id, v) { return col.doc(id).set(v); },
+      del: function (id) { return col.doc(id).delete(); }
+    };
+  }
+  function useStore(st) { CHAT.store = st; $("chat-hist").hidden = !st; if (st) $("chat-hist").onclick = showHist; }
   function newSid() { return "c" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
   function save() {
-    if (!CHAT.col || !CHAT.turns.length) return;
+    if (!CHAT.store || !CHAT.turns.length) return;
     if (!CHAT.sid) CHAT.sid = newSid();
     var first = CHAT.turns[0].content || "";
-    CHAT.col.doc(CHAT.sid).set({ title: first.slice(0, 60), updated: Date.now(), page: PAGE, turns: CHAT.turns.slice(-16) }).catch(function () {});
+    var v = { title: first.slice(0, 60), updated: Date.now(), page: PAGE, turns: CHAT.turns.slice(-16) };
+    CHAT.store.set(CHAT.sid, v).catch(function () {
+      // db에 쓸 수 없는 계정이면 이 브라우저 저장으로 바꾼다
+      if (CHAT.store.kind === "db" && LOCAL.ok()) { useStore(LOCAL); LOCAL.set(CHAT.sid, v); }
+    });
   }
   function showHist() {
-    if (!CHAT.col) return;
+    if (!CHAT.store) return;
     if (CHAT.ctl) CHAT.ctl.abort();
     $("chat-log").innerHTML = "";
-    var d = add("a", '<div class="chat-note">이전 대화는 본인 계정에만 저장됩니다. 최근 20개를 보여줍니다.</div><div class="chat-sugg"></div>');
-    var box = d.querySelector(".chat-sugg");
-    CHAT.col.orderBy("updated", "desc").limit(20).get().then(function (snap) {
-      if (snap.empty) { box.textContent = "저장된 대화가 없습니다."; return; }
-      snap.docs.forEach(function (doc) {
-        var v = doc.data() || {}, row = document.createElement("div"), b = document.createElement("button"), x = document.createElement("button");
+    var note = CHAT.store.kind === "db" ? "이전 대화는 본인 계정에만 저장됩니다." : "이전 대화는 이 브라우저에만 저장됩니다. 다른 기기나 시크릿 창에서는 보이지 않습니다. 오래 남길 대화는 '내보내기'로 파일로 저장해 주세요.";
+    var d = add("a", '<div class="chat-note">' + note + " 최근 " + LMAX + '개를 보여줍니다.</div><div class="chat-sugg"></div>');
+    var box = d.querySelector(".chat-sugg"), st = CHAT.store;
+    // db를 쓰는 계정이어도 예전에 이 브라우저에만 남은 대화가 있으면 함께 보여 준다
+    var both = st.kind === "db" && LOCAL.ok() ? Promise.all([st.list(), LOCAL.list()]).then(function (r) {
+      r[1].forEach(function (v) { v._local = true; });
+      return r[0].concat(r[1]).sort(function (x, y) { return (y.updated || 0) - (x.updated || 0); }).slice(0, LMAX);
+    }) : st.list();
+    both.then(function (items) {
+      if (!items.length) { box.textContent = "저장된 대화가 없습니다."; return; }
+      items.forEach(function (v) {
+        var row = document.createElement("div"), b = document.createElement("button"), x = document.createElement("button");
         row.className = "chat-hrow";
         b.type = "button"; b.textContent = new Date(v.updated || 0).toLocaleDateString("ko-KR") + " " + (v.title || "대화");
-        b.onclick = function () { restore(doc.id, v); };
-        x.type = "button"; x.textContent = "삭제"; x.onclick = function () { CHAT.col.doc(doc.id).delete().then(function () { row.remove(); }).catch(function () {}); };
+        b.onclick = function () { restore(v.id, v); };
+        x.type = "button"; x.textContent = "삭제"; x.onclick = function () { (v._local ? LOCAL : st).del(v.id).then(function () { row.remove(); }).catch(function () {}); };
         row.appendChild(b); row.appendChild(x); box.appendChild(row);
       });
     }).catch(function () { box.textContent = "이전 대화를 불러오지 못했습니다."; });
@@ -229,18 +262,49 @@
     CHAT.sid = id; CHAT.turns = (v.turns || []).filter(function (t) { return t && typeof t.content === "string"; });
     $("chat-log").innerHTML = "";
     CHAT.turns.forEach(function (t) { add(t.role === "user" ? "u" : "a", t.role === "user" ? esc(t.content) : md(t.content)); });
-    $("chat-in").focus();
+    if (LINK.state === "ready") $("chat-in").focus();
   }
   function initStore() {
+    if (LOCAL.ok()) useStore(LOCAL);
     if (!window.claude || typeof window.claude.use !== "function") return;
     Promise.all([window.claude.use("db"), window.claude.use("user")]).then(function (r) {
       if (!r[0] || !r[1] || typeof r[1].id !== "function") return;
-      return r[1].id().then(function (id) {
-        if (!id) return;
-        CHAT.col = r[0].collection("data/users/" + id + "/chats");
-        $("chat-hist").hidden = false; $("chat-hist").onclick = showHist;
+      var canW = typeof r[1].can === "function" ? r[1].can("data.write") : null;
+      return Promise.all([r[1].id(), Promise.resolve(canW).catch(function () { return null; })]).then(function (x) {
+        if (!x[0] || x[1] === false) return;           // 계정 없음·쓰기 불가 → 브라우저 저장 유지
+        useStore(dbStore(r[0].collection("data/users/" + x[0] + "/chats")));
       });
     }).catch(function () {});
+  }
+
+  // ---------- 내보내기: 지금 대화를 마크다운 파일로 저장한다 (안 되면 복사)
+  function exportText() {
+    var t = new Date(), lines = ["# Life Signals AI Chat", "", "- 저장 시각: " + t.toLocaleString("ko-KR"), "- 화면: " + (document.title || "") + (PAGE !== "index" ? " (" + PAGE + ")" : ""), "- 포털: " + PORTAL, ""];
+    CHAT.turns.forEach(function (x) { lines.push(x.role === "user" ? "## 질문" : "## 답변", "", x.content, ""); });
+    return lines.join("\n");
+  }
+  function pad(n) { return (n < 10 ? "0" : "") + n; }
+  function exportChat() {
+    if (!CHAT.turns.length) { add("a", '<div class="chat-note">내보낼 대화가 없습니다. 질문한 뒤 다시 눌러 주세요.</div>'); return; }
+    var txt = exportText(), t = new Date();
+    var name = "life-signals-chat-" + t.getFullYear() + pad(t.getMonth() + 1) + pad(t.getDate()) + "-" + pad(t.getHours()) + pad(t.getMinutes()) + ".md";
+    var dl = window.claude && typeof window.claude.use === "function" ? window.claude.use("downloads") : Promise.resolve(null);
+    var done = function (m) { add("a", '<div class="chat-note">' + esc(m) + "</div>"); };
+    var copy = function () {
+      var c = navigator.clipboard && navigator.clipboard.writeText ? navigator.clipboard.writeText(txt) : Promise.reject();
+      return c.then(function () { done("대화를 클립보드에 복사했습니다. 문서나 메일에 붙여 넣어 주세요."); }).catch(function () {
+        var d = add("a", '<div class="chat-note">아래 내용을 직접 선택해 복사해 주세요.</div><textarea class="chat-copy" readonly></textarea>');
+        var ta = d.querySelector("textarea"); ta.value = txt; ta.focus(); ta.select();
+      });
+    };
+    dl.then(function (d) {
+      if (!d) return copy();
+      return d.save({ filename: name, data: txt }).then(function () { done("대화를 " + name + " 파일로 저장했습니다."); }).catch(function (e) {
+        if (e && e.code === "declined") done("파일 저장을 취소했습니다.");
+        else if (e && e.code === "rate_limited") done("저장 창이 이미 열려 있습니다. 잠시 뒤 다시 눌러 주세요.");
+        else return copy();
+      });
+    }).catch(copy);
   }
   var ERR = { rate_limited: "요청이 많아 잠시 멈췄습니다. 조금 뒤 다시 질문해 주세요.", session_expired: "Claude 로그인이 만료되었습니다. 다시 로그인한 뒤 질문해 주세요.",
               refused: "이 질문에는 답할 수 없습니다. 질문을 바꿔 주세요.", empty_completion: "답변이 비어 있습니다. 질문을 조금 바꿔 다시 시도해 주세요.",
@@ -322,6 +386,7 @@
     // 버튼과 대화 창은 Claude 연결 여부와 상관없이 항상 쓸 수 있게 둔다. 연결되지 않으면 창 안에서 이유를 알린다.
     $("chat-fab").onclick = function () { open(true); };
     $("chat-close").onclick = function () { open(false); };
+    $("chat-export").onclick = exportChat;
     $("chat-new").onclick = function () { if (CHAT.ctl) CHAT.ctl.abort(); CHAT.turns = []; CHAT.sid = null; intro(); if (LINK.state === "ready") $("chat-in").focus(); };
     var ta = $("chat-in");
     ta.addEventListener("input", function () { ta.style.height = "auto"; ta.style.height = Math.min(ta.scrollHeight, 140) + "px"; });
