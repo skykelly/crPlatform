@@ -22,6 +22,8 @@
 .chat-hrow button:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .msg.a h2 { font: 600 13px var(--mono); color: var(--muted); letter-spacing: .02em; border-top: 1px solid var(--rule); padding-top: .6em; }
 .msg.a h2:first-child { border-top: 0; padding-top: 0; margin-top: 0; }
+.chat-gate { display: grid; gap: 10px; }
+.chat-gate a, .chat-gate button { justify-self: start; font: 600 13px var(--body); color: var(--text-on-primary); background: var(--color-primary-600); border: 0; border-radius: 6px; padding: 7px 12px; text-decoration: none; cursor: pointer; }
 .chat-sugg button:hover { border-color: var(--signal); color: var(--signal-ink); }
 .msg { max-width: 100%; font-size: 14px; line-height: 1.65; word-break: keep-all; overflow-wrap: break-word; }
 .msg.u { justify-self: end; background: var(--signal-soft); padding: 8px 11px; border-radius: 10px 10px 2px 10px; max-width: 88%; white-space: pre-wrap; }
@@ -42,7 +44,7 @@
 .chat-f button:disabled { opacity: .5; cursor: default; }
 @media (max-width: 560px) { .chat { height: calc(100dvh - 32px); } }
 </style>
-<button class="chat-fab" id="chat-fab" type="button" hidden aria-controls="chat" aria-expanded="false"><img class="ai-ico" src="%%ICON%%" alt="" width="24" height="24">AI Chat</button>
+<button class="chat-fab" id="chat-fab" type="button" aria-controls="chat" aria-expanded="false"><img class="ai-ico" src="%%ICON%%" alt="" width="24" height="24">AI Chat</button>
 <section class="chat" id="chat" hidden aria-label="AI Chat">
   <div class="chat-h"><img class="ai-ico" src="%%ICON%%" alt="" width="22" height="22"><b>AI Chat</b><button type="button" id="chat-hist" hidden>이전 대화</button><button type="button" id="chat-new">새 대화</button><button type="button" id="chat-close" aria-label="닫기">닫기</button></div>
   <div class="chat-log" id="chat-log" aria-live="polite"></div>
@@ -242,7 +244,12 @@
   }
   var ERR = { rate_limited: "요청이 많아 잠시 멈췄습니다. 조금 뒤 다시 질문해 주세요.", session_expired: "Claude 로그인이 만료되었습니다. 다시 로그인한 뒤 질문해 주세요.",
               refused: "이 질문에는 답할 수 없습니다. 질문을 바꿔 주세요.", empty_completion: "답변이 비어 있습니다. 질문을 조금 바꿔 다시 시도해 주세요.",
-              prompt_too_large: "대화가 너무 길어졌습니다. 새 대화로 시작해 주세요.", upstream_error: "연결이 끊겼습니다. 다시 보내 주세요." };
+              prompt_too_large: "대화가 너무 길어졌습니다. 새 대화로 시작해 주세요.", upstream_error: "연결이 끊겼습니다. 다시 보내 주세요.",
+              usage_limit: "Claude 요금제의 사용 한도에 도달했습니다. 한도가 다시 채워진 뒤 질문해 주세요.",
+              sampling_disabled: "이 계정(또는 소속 조직)에서는 Claude 질의가 꺼져 있어 AI Chat을 쓸 수 없습니다." };
+  var PORTAL = "https://claude.ai/artifact/FmxvVJQ4gyuPg2kR6fiGjj";
+  // 연결 상태: wait(확인 중) · ready(사용 가능) · off(이 화면에서 연결 불가) · denied(사용 허용 안 함)
+  var LINK = { state: "wait", perms: null };
   var OFF = ["not_granted", "sampling_disabled", "not_declared", "capability_disabled", "capability_removed"];
   var SUGG_PAGE = PAGE.indexOf("question:") === 0 ? ["이 페이지를 3줄로 요약해 주세요", "판정의 근거가 된 핵심 지표는?", "아직 확인이 필요한 부분은?", "다음 달 무엇을 보면 판정이 바뀔까요?"] :
     PAGE === "dashboard" ? ["지금 보는 구분에서 가장 눈에 띄는 변화는?", "이 수치들이 말하는 고객 변화를 정리해 주세요", "공식 추계와 실적은 어떻게 다른가요?"] :
@@ -251,9 +258,32 @@
 
   function add(cls, html) { var d = document.createElement("div"); d.className = "msg " + cls; d.innerHTML = html; $("chat-log").append(d); $("chat-log").scrollTop = $("chat-log").scrollHeight; return d; }
   function busy(b) { CHAT.busy = b; var btn = $("chat-send"); btn.textContent = b ? "중지" : "보내기"; btn.classList.toggle("stop", b); $("chat-in").disabled = b; }
-  function intro() {
+  function gate() {
     $("chat-log").innerHTML = "";
-    var d = add("a", '<div class="chat-note">' + DATA.questions.length + '개 질문의 아티클과 근거 기록을 바탕으로 답합니다. 답변은 위쪽 “포털 기록”(아티클·통계 검색)과 아래쪽 “종합 답변”(일반 지식 포함) 두 부분으로 나뉩니다. 답변은 보는 사람의 Claude 로그인으로 처리되며, 처음 질문할 때 사용 동의를 묻습니다.</div><div class="chat-sugg"></div>');
+    var msg, act = "";
+    if (LINK.state === "wait") msg = "Claude 연결을 확인하고 있습니다. 잠시 뒤 다시 열어 주세요.";
+    else if (LINK.state === "denied") {
+      msg = "이 포털이 Claude를 쓰도록 허용되지 않았습니다. 권한 설정에서 'Claude 사용'을 허용한 뒤 페이지를 새로 고쳐 주세요. 답변은 보는 분의 Claude 요금제 사용량으로 처리됩니다.";
+      if (LINK.perms) act = '<button type="button" id="chat-perm">권한 설정 열기</button>';
+    } else {
+      msg = "AI Chat은 Claude에 로그인한 상태로 claude.ai에서 이 포털을 열었을 때 쓸 수 있습니다. 로그인하지 않았거나, 내려받은 파일·다른 사이트에서 열면 연결되지 않습니다. 답변은 보는 분의 Claude 계정과 요금제 사용량으로 처리됩니다.";
+      act = '<a href="' + PORTAL + '" target="_blank" rel="noopener">claude.ai에서 포털 열기</a>';
+    }
+    add("a", '<div class="chat-gate"><div class="chat-note">' + esc(msg) + "</div>" + act + "</div>");
+    var b = $("chat-perm");
+    if (b) b.onclick = function () {
+      LINK.perms.manage().then(function () { return LINK.perms.state("sample"); }).then(function (st) {
+        if (st === "granted" || st === "prompt") { LINK.state = "ready"; intro(); }
+      }).catch(function () { b.replaceWith(Object.assign(document.createElement("div"), { className: "chat-note", textContent: "권한 창을 열지 못했습니다. 화면 위쪽 메뉴의 권한(Permissions)에서 허용해 주세요." })); });
+    };
+    $("chat-in").disabled = true; $("chat-send").disabled = true;
+  }
+  function ready() { $("chat-in").disabled = false; $("chat-send").disabled = false; }
+  function intro() {
+    if (LINK.state !== "ready") { gate(); return; }
+    ready();
+    $("chat-log").innerHTML = "";
+    var d = add("a", '<div class="chat-note">' + DATA.questions.length + '개 질문의 아티클과 근거 기록을 바탕으로 답합니다. 답변은 위쪽 “포털 기록”(아티클·통계 검색)과 아래쪽 “종합 답변”(일반 지식 포함) 두 부분으로 나뉩니다. 답변은 보는 분의 Claude 계정과 요금제 사용량으로 처리되며, 처음 질문할 때 사용 동의를 묻습니다.</div><div class="chat-sugg"></div>');
     var box = d.querySelector(".chat-sugg");
     SUGG.forEach(function (t) { var b = document.createElement("button"); b.type = "button"; b.textContent = t; b.onclick = function () { if (!CHAT.busy) send(t); }; box.appendChild(b); });
   }
@@ -273,7 +303,10 @@
       CHAT.turns.pop();
       var kept = e && e.text && e.code !== "refused" ? md(e.text) : "";
       if (e && e.code === "cancelled") bub.innerHTML = kept || '<div class="chat-note">중지했습니다.</div>';
-      else if (e && OFF.indexOf(e.code) >= 0) { bub.innerHTML = '<div class="err">이 화면에서는 Claude 질의 기능을 사용할 수 없습니다.</div>'; $("chat-in").disabled = true; $("chat-send").disabled = true; }
+      else if (e && e.code === "not_granted") { LINK.state = "denied"; gate(); }
+      else if (e && e.code === "sampling_disabled") { LINK.state = "off"; bub.innerHTML = '<div class="err">' + ERR.sampling_disabled + "</div>"; $("chat-in").disabled = true; $("chat-send").disabled = true; }
+      else if (e && OFF.indexOf(e.code) >= 0) { LINK.state = "off"; gate(); }
+      else if (e && e.code === "rate_limited" && e.reason === "usage_limit") bub.innerHTML = kept + '<div class="err">' + ERR.usage_limit + "</div>";
       else if (e && e.code === "tools_unavailable") { CHAT.tools = false; bub.innerHTML = '<div class="err">이 화면에서는 아티클 조회 기능을 쓸 수 없어 요약 정보만으로 답합니다. 질문을 다시 보내 주세요.</div>'; }
       else bub.innerHTML = kept + '<div class="err">' + esc(ERR[e && e.code] || ERR.upstream_error) + "</div>";
     }).then(function () {
@@ -283,30 +316,37 @@
   }
   function open(on) {
     $("chat").hidden = !on; $("chat-fab").hidden = on; $("chat-fab").setAttribute("aria-expanded", String(on));
-    if (on) { if (!$("chat-log").children.length) intro(); $("chat-in").focus(); } else $("chat-fab").focus();
+    if (on) { if (!CHAT.turns.length && !CHAT.busy) intro(); if (LINK.state === "ready") $("chat-in").focus(); } else $("chat-fab").focus();
   }
   function init() {
-    if (!window.claude || typeof window.claude.use !== "function") return;
+    // 버튼과 대화 창은 Claude 연결 여부와 상관없이 항상 쓸 수 있게 둔다. 연결되지 않으면 창 안에서 이유를 알린다.
+    $("chat-fab").onclick = function () { open(true); };
+    $("chat-close").onclick = function () { open(false); };
+    $("chat-new").onclick = function () { if (CHAT.ctl) CHAT.ctl.abort(); CHAT.turns = []; CHAT.sid = null; intro(); if (LINK.state === "ready") $("chat-in").focus(); };
+    var ta = $("chat-in");
+    ta.addEventListener("input", function () { ta.style.height = "auto"; ta.style.height = Math.min(ta.scrollHeight, 140) + "px"; });
+    ta.addEventListener("keydown", function (e) { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("chat-form").requestSubmit(); } });
+    $("chat-form").addEventListener("submit", function (e) {
+      e.preventDefault();
+      if (CHAT.busy) { if (CHAT.ctl) CHAT.ctl.abort(); return; }
+      if (LINK.state !== "ready") { gate(); return; }
+      var q = ta.value.trim(); if (!q) return; ta.value = ""; ta.style.height = "auto"; send(q);
+    });
+    document.addEventListener("keydown", function (e) { if (e.key === "Escape" && !$("chat").hidden) open(false); });
+    function settle(st) { LINK.state = st; if (!$("chat").hidden && !CHAT.turns.length) intro(); }
+    if (!window.claude || typeof window.claude.use !== "function") { settle("off"); return; }
+    window.claude.use("permissions").then(function (p) { LINK.perms = p; }).catch(function () {});
     window.claude.use("sample").then(function (sample) {
-      if (!sample) return;
+      if (!sample) { settle("off"); return; }
       CHAT.sample = sample;
       (sample.limits ? sample.limits() : Promise.resolve(null)).then(function (lim) {
         CHAT.tools = !!(lim && lim.tools && lim.tools.maxCount >= TOOLS.length);
       }).catch(function () { CHAT.tools = false; });
-      $("chat-fab").hidden = false;
-      $("chat-fab").onclick = function () { open(true); };
-      $("chat-close").onclick = function () { open(false); };
-      $("chat-new").onclick = function () { if (CHAT.ctl) CHAT.ctl.abort(); CHAT.turns = []; CHAT.sid = null; intro(); $("chat-in").focus(); };
-      var ta = $("chat-in");
-      ta.addEventListener("input", function () { ta.style.height = "auto"; ta.style.height = Math.min(ta.scrollHeight, 140) + "px"; });
-      ta.addEventListener("keydown", function (e) { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("chat-form").requestSubmit(); } });
-      $("chat-form").addEventListener("submit", function (e) {
-        e.preventDefault();
-        if (CHAT.busy) { if (CHAT.ctl) CHAT.ctl.abort(); return; }
-        var q = ta.value.trim(); if (!q) return; ta.value = ""; ta.style.height = "auto"; send(q);
-      });
-      document.addEventListener("keydown", function (e) { if (e.key === "Escape" && !$("chat").hidden) open(false); });
-    }).catch(function () {});
+      // 이 포털에 대해 '허용 안 함'을 고른 적이 있으면 처음부터 권한 안내를 보인다
+      window.claude.use("permissions").then(function (p) { return p ? p.state("sample") : "prompt"; }).then(function (st) {
+        settle(st === "denied" ? "denied" : "ready");
+      }).catch(function () { settle("ready"); });
+    }).catch(function () { settle("off"); });
   }
   init(); initStore();
 })();
